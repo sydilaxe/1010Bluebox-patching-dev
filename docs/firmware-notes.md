@@ -40,8 +40,8 @@ full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the 
 packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
 firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
 translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
-reports `bcdDevice` 1.56**, so a host can tell the firmware apart. Each patch build gets its own
-number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 is 1.1.2).
+reports `bcdDevice` 1.58**, so a host can tell the firmware apart. Each patch build gets its own
+number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 is 1.1.3).
 
 ## The two rings
 
@@ -89,7 +89,9 @@ fb    = (integ + err/2 + measured/8) << 3       (0x2400941c, sent on EP 0x81 as 
 ```
 
 So the loop holds the ring at **192 frames free, 192 full**. If the rate isn't 48 kHz it resets
-to 48.0 (`0xc0000`). **The patch makes the target 288 free, 96 full** (`0x08065ce0` and `0x08065d10`). Those
+to 48.0 (`0xc0000`). **The patch makes the target 240 free, 144 full** (`0x08065ce0` and `0x08065d10`; 1.1.0 to 1.1.2 made it
+288 free, 96 full, which left less than a packet of slack at the ring's low point between packets, so a
+single packet the host skipped played as 1 ms of silence: 3 engine blocks). Those
 constants don't fit the original instruction's immediate, so the patch uses `subw`, which takes any 12-bit one.
 
 **The integrator is never reset.** `0x24009418` is referenced in one place in the whole M7 image, this
@@ -114,7 +116,7 @@ Called each engine block (`0x08040ffc`) with the block's frame count, it convert
 silence (`0x24009490` counts it). If the host hasn't read the feedback endpoint lately (`0x240094d0`,
 set to 1000 at each feedback read), the engine keeps the ring in a window itself. Every 4th block it
 adds a frame below 160 frames, or drops one above max(block, 224). **The patch moves that window to
-64–128** (`0x0804c788`, `0x0804c936`, `0x0804c93c`). Linux reads feedback, so it never takes this path.
+112–176** around its target (1.1.0 to 1.1.2: 64–128; `0x0804c788`, `0x0804c936`, `0x0804c93c`). Linux reads feedback, so it never takes this path.
 
 ### Capture: IN packets (`0x08065410`)
 
@@ -147,10 +149,10 @@ ring, runs the mixer and writes the capture ring (`0x08065e0c`, 192 bytes = 32 f
 
 | Part | Stock | Patched |
 |---|---|---|
-| Playback ring | 192 frames, 4 ms | 96 frames, 2 ms |
+| Playback ring | 192 frames, 4 ms | 144 frames, 3 ms (1.1.3; 96, 2 ms before) |
 | Capture ring | full, 384 frames, 8 ms | 96 frames, 2 ms (1.1) |
 | Engine blocks, in and out | ~1.3 ms | ~1.3 ms |
-| **Round trip** | **~13.5 ms** | **~5.5 ms** |
+| **Round trip** | **~13.5 ms** | **~6.5 ms** |
 
 The codec's converters add a little more on each side. On a TrimUI Brick (Linux) the measured round
 trip at 64 frames, 3 periods, was 19.6 ms with the stock firmware, so about half of it was the bluebox.

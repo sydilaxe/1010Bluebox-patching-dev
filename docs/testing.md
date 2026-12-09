@@ -25,7 +25,7 @@ With BrickIO Probe: loop out 1 to in 1 and compare the round trip less ALSA's bu
 "remainder") with the official firmware's.
 
 Expected: 1.0 takes about 2 ms off (the playback ring). 1.1 should take up to **~8 ms** off in all
-(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.56` and
+(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.58` and
 `wMaxPacketSize 0x0126` on both audio endpoints.
 
 ## 3. Stability
@@ -134,6 +134,8 @@ host's side.
 | 1.55 | 1.5.3u, patch 1.1.1 + metrics add-on 1.0.0 |
 | 1.56 | 1.5.3u, patch 1.1.2 (the feedback integrator cleared at each stream start, held while the ring is nearly empty) |
 | 1.57 | 1.5.3u, patch 1.1.2 + metrics add-on 1.0.1 |
+| 1.58 | 1.5.3u, patch 1.1.3 (playback ring held at 144 frames, 3 ms, so a packet the host skips is not heard) |
+| 1.59 | 1.5.3u, patch 1.1.3 + metrics add-on 1.0.1 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

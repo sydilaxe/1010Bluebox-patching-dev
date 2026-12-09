@@ -315,18 +315,21 @@ class RealFirmware(unittest.TestCase):
                 self.assertFalse(lo <= v < hi, "something at %#x points into %#x" % (o + BASE, lo))
 
     def window(self, integ, free, rate_sum=0):
-        """The patched firmware's feedback window, from the integrator update to its end, emulated."""
+        """The patched firmware's feedback window, from its target (free space less 240) to its end, emulated."""
         out = pb.convert(self.data, M, restore=False)
         uc = emulator(out)
         w32(uc, INTEG, integ)
-        err = free - 0x120 if free >= 0x120 else free - 0x119     # as the code before it works out (1.1's target)
         uc.reg_write(uc_arm.UC_ARM_REG_R1, free)
-        uc.reg_write(uc_arm.UC_ARM_REG_R2, (free - 0x120) & 0xFFFFFFFF)
-        uc.reg_write(uc_arm.UC_ARM_REG_R6, err & 0xFFFFFFFF)
+        uc.reg_write(uc_arm.UC_ARM_REG_R4, 0x24009490)           # the window's counters, as the code before sets
+        uc.reg_write(uc_arm.UC_ARM_REG_R6, 0x240094CC)           # loaded just before, at 0x08065cd8
         uc.reg_write(uc_arm.UC_ARM_REG_R5, rate_sum)
         uc.reg_write(uc_arm.UC_ARM_REG_R0, 0x24009500)
-        run_to(uc, 0x08065D16, 0x08065D4A)
+        run_to(uc, 0x08065CDE, 0x08065D4A)
         return r32(uc, INTEG), r32(uc, FB)
+
+    @staticmethod
+    def err(free):
+        return free - 0xF0 if free >= 0xF0 else free - 0xE9       # 1.1.3's target, 144 frames, and its 7-frame step
 
     def test_the_window_holds_the_integrator_when_the_host_stops_sending(self):
         if unicorn is None:
@@ -335,9 +338,18 @@ class RealFirmware(unittest.TestCase):
         held, _ = self.window(0, 384, rate)
         self.assertEqual(held, 0, "an empty ring: not wound up")
         moved, _ = self.window(0, 200, rate)
-        self.assertEqual(moved, (200 - 0x120) >> 3, "a ring the host keeps fed: integrated as before")
+        self.assertEqual(moved, self.err(200) >> 3, "a ring the host keeps fed: integrated as before")
         capped, _ = self.window(299, 100, rate)
-        self.assertEqual(capped, 299 + ((100 - 0x119) >> 3))
+        self.assertEqual(capped, 299 + (self.err(100) >> 3))
+
+    def test_the_window_holds_the_ring_at_144_frames(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        rate = (0xC0000 >> 3) << 3
+        for fill, sign in ((144, 0), (96, 1), (200, -1)):
+            with self.subTest(fill=fill):
+                integ, _ = self.window(0, 384 - fill, rate)
+                self.assertEqual((integ > 0) - (integ < 0), sign)
 
     def test_a_stream_start_clears_the_integrator(self):
         if unicorn is None:
@@ -354,7 +366,7 @@ class RealFirmware(unittest.TestCase):
         out = pb.convert(self.data, M, restore=False)
         dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0156, "bcdDevice 1.56")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0158, "bcdDevice 1.58")
         cfg = 0x08089F90 - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg

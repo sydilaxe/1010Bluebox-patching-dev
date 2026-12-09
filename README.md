@@ -2,7 +2,7 @@
 
 An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
 audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
-else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.56.
+else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.58.
 
 > [!WARNING]
 > Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
@@ -14,25 +14,30 @@ else changes. The patched bluebox shows **1.5.3u** on its screens and reports it
 The bluebox keeps one 8 ms ring each way between USB and its audio engine.
 
 - **Playback:** when the computer starts a stream, the firmware fills the ring halfway, 4 ms of
-  silence, and its clock control holds it there. The patch makes that **2 ms** (96 frames).
+  silence, and its clock control holds it there. The patch makes that **3 ms** (144 frames; 1.1.0 to
+  1.1.2 made it 2 ms, see 1.1.3 below).
 - **Capture:** the firmware keeps recording into its ring from the moment the stream is selected, but
   the computer only starts reading a little later. By then the ring is full, and it **stays full, 8 ms,
   for the whole stream**: the computer reads exactly as fast as the bluebox records. The patch skips the
   backlog the first time the computer reads: the ring is held at **2 ms** from then on.
 - **Descriptors:** both audio endpoints declare 294 bytes, the most a packet ever carries, instead of
   320, so a USB 2 hub's scheduler reserves less time for them. The device release (`bcdDevice`) reads
-  1.56, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
-  number: 1.53 was 1.1.0, 1.54 was 1.1.1, 1.56 is 1.1.2.
+  1.58, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
+  number: 1.53 was 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 is 1.1.3.
 - **Feedback (1.1.2):** the loop that sets how fast the computer sends keeps a running correction
   (its integrator) that the official firmware never clears after power-on. A stall or a freeze with the
   stream left open winds it up to its limit, +146 Hz, and every later stream, even after reconnecting,
   asks for too much until it wears off (about 20 s of over-feeding, and linked streams running dry about
   once a second). 1.1.2 clears it whenever a playback stream starts, and holds it while the ring is
   nearly empty (under 32 frames: the computer not sending), so it can't wind up.
+- **Playback cushion (1.1.3):** at 2 ms the ring dipped to ~27 frames between packets, less than one
+  packet (48 frames), so each packet the computer skipped played 1 ms of silence: a click, even in a run
+  with no xruns. A Brick at 64-frame buffers on the low-latency driver skips one about every 0.5 s. 1.1.3
+  holds the ring at 3 ms, 144 frames, so a skipped packet is absorbed: 1 ms more output latency.
 
 | Inside the bluebox | Official 1.5.2 | 1.5.3u 1.0 | 1.5.3u 1.1 |
 |---|---|---|---|
-| Playback buffer | 4 ms | 2 ms | 2 ms |
+| Playback buffer | 4 ms | 2 ms | 2 ms (3 ms from 1.1.3) |
 | Capture buffer | up to 8 ms | up to 8 ms | 2 ms |
 | Audio engine (32-frame blocks, in and out) | ~1.3 ms | ~1.3 ms | ~1.3 ms |
 
@@ -89,7 +94,7 @@ python3 patch_bluebox.py BLUEBOX.BIN --addon metrics --output metrics/BLUEBOX.BI
 python3 patch_bluebox.py metrics/BLUEBOX.BIN --output patched/BLUEBOX.BIN      # take it off again
 ```
 
-The bluebox reports release 1.57 with it, 1.56 without. Taking it off gives the patched file back byte
+The bluebox reports release 1.59 with it, 1.58 without. Taking it off gives the patched file back byte
 for byte, and `--restore` still goes all the way to the official file. Details:
 [docs/metrics.md](docs/metrics.md).
 
