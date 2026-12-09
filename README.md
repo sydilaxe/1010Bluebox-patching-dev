@@ -2,7 +2,7 @@
 
 An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
 audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
-else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.53.
+else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.54.
 
 > [!WARNING]
 > Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
@@ -21,7 +21,8 @@ The bluebox keeps one 8 ms ring each way between USB and its audio engine.
   backlog the first time the computer reads: the ring is held at **2 ms** from then on.
 - **Descriptors:** both audio endpoints declare 294 bytes, the most a packet ever carries, instead of
   320, so a USB 2 hub's scheduler reserves less time for them. The device release (`bcdDevice`) reads
-  1.53, so a host can tell this firmware from the official one (1.13).
+  1.54, so a host can tell this firmware from the official one (1.13). Each patch build gets its own
+  number: 1.53 was 1.1.0, 1.54 is 1.1.1.
 
 | Inside the bluebox | Official 1.5.2 | 1.5.3u 1.0 | 1.5.3u 1.1 |
 |---|---|---|---|

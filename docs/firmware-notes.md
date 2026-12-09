@@ -40,7 +40,8 @@ full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the 
 packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
 firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
 translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
-reports `bcdDevice` 1.53**, so a host can tell the firmware apart.
+reports `bcdDevice` 1.54**, so a host can tell the firmware apart. Each patch build gets its own
+number (1.53 was patch 1.1.0, 1.54 is 1.1.1).
 
 ## The two rings
 

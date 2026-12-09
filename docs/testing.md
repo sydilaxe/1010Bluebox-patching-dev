@@ -25,7 +25,7 @@ With BrickIO Probe: loop out 1 to in 1 and compare the round trip less ALSA's bu
 "remainder") with the official firmware's.
 
 Expected: 1.0 takes about 2 ms off (the playback ring). 1.1 should take up to **~8 ms** off in all
-(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.53` and
+(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.54` and
 `wMaxPacketSize 0x0126` on both audio endpoints.
 
 ## 3. Stability
@@ -117,9 +117,16 @@ Stalls of ~60 ms at no fixed interval point at the host or the hub, not the blue
 
 ### Telling builds apart
 
-`bcdDevice` reads 1.13 on the official firmware and 1.53 on 1.5.3u, but it doesn't change between
-patch builds. Label each run with the build, for example from a file you edit, and the SHA-256 of
-the file you flashed.
+`bcdDevice` reads 1.13 on the official firmware, and each patch build has its own:
+
+| `bcdDevice` | Build |
+|---|---|
+| 1.13 | official 1.5.2 |
+| 1.53 | 1.5.3u, patch 1.1.0 |
+| 1.54 | 1.5.3u, patch 1.1.1 (same audio changes as 1.1.0) |
+
+Builds you make yourself with other changes keep the number they started from, so still label each
+run with the SHA-256 of the file you flashed.
 
 ## Results
 

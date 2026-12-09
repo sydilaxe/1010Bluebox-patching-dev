@@ -242,7 +242,7 @@ class RealFirmware(unittest.TestCase):
         out = pb.convert(self.data, M, restore=False)
         dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0153, "bcdDevice 1.53")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0154, "bcdDevice 1.54")
         cfg = 0x08089F90 - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg

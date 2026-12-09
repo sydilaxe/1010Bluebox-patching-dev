@@ -1,6 +1,6 @@
 {
   "name": "bluebox USB latency patch",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "firmware": "1010music bluebox desktop 1.5.2",
   "shows": "1.5.3u",
   "base": "0x08040000",
@@ -146,8 +146,8 @@
       "group": "Descriptors",
       "address": "0x0807623c",
       "old": "1301",
-      "new": "5301",
-      "what": "Device release (bcdDevice) 1.13 -> 1.53, so a host can tell the patched firmware from the official one."
+      "new": "5401",
+      "what": "Device release (bcdDevice) 1.13 -> 1.54, so a host can tell the patched firmware, and each patch build, from the official one."
     }
   ]
 }
