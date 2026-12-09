@@ -26,10 +26,12 @@ python3 patch_bluebox.py metrics/BLUEBOX.BIN --restore -o official/BLUEBOX.BIN #
 On the Brick (or any Linux host), as root:
 
 ```bash
-bbstat                 # one snapshot
+bbstat                 # one snapshot (two reads 0.5 s apart: the clock and the load from 750 blocks)
 bbstat -w 100          # every 100 ms, one line each, what changed
+bbstat -w 30000        # a line every 30 s (it still reads every 500 ms)
 bbstat -c -w 100 -n 3000 > run.csv
-bbstat -r              # reset the peaks after reading (with -w: after each read)
+bbstat -r              # reset the peaks after reading (with -w: once a line)
+bbstat -f a.bin b.bin  # saved raw replies, in order: the last, with what changed since the first
 ```
 
 Build it with `cc -O2 -Wall -o bbstat host/bbstat.c`, or for the Brick:
@@ -50,7 +52,7 @@ On firmware without the add-on the request stalls (EPIPE).
   and sends them on the control endpoint (3 packets). Polling every 100 ms is about 10 µs a second.
 - **In the audio path:** a few loads, adds and stores per event: per 0.67 ms engine block about 40
   instructions (two cycle-counter reads), per capture packet about 12, per capture write about 15.
-  Against the M7's 480 MHz that's well under 0.1 %.
+  Against the M7's 400 MHz (measured: see below) that's well under 0.1 %.
 - **Memory:** 0x2404c000–0x2404c1ac, above the main stack's top (0x2404b6b8), which nothing uses after
   boot (the start-up code's first stack is at 0x24050000 and is left within microseconds). No firmware
   code refers to it (a test checks both cores' images).
@@ -66,7 +68,7 @@ On firmware without the add-on the request stalls (EPIPE).
 | 4 | feedback value, 10.14 (frames a ms × 16384); Hz = value × 1000 / 16384 | `0x2400941c` |
 | 5 | feedback loop integrator (signed, ±300) | `0x24009418` |
 | 6 | playback packet trend (signed: +1 a frame long, −1 short) | `0x24009414` |
-| 7 | engine blocks played as silence (playback ring short) | `0x24009490` |
+| 7 | engine blocks played as silence (playback ring short): **this 1.6 s window** | `0x24009490` |
 | 8 | OUT packets dropped, ring full: **this 1.6 s window** | `0x240094b8` |
 | 9, 10 | playback fill low, high, frames: this window | `0x240001cc`, `0x240094b4` |
 | 11 | capture IN incomplete: this window | `0x240094c0` |
@@ -89,11 +91,15 @@ On firmware without the add-on the request stalls (EPIPE).
 Rings are 0x900 bytes (384 frames of 6 bytes); fill = (write − read) mod 0x900 / 6.
 
 Everything from word 21 is cleared when the host configures the device (each connection). The firmware
-clears words 8–12 every 1.6 s itself; the add-on adds them to words 28–34 first. Totals are 32-bit and
-wrap: take differences between reads (unsigned), as bbstat does.
+clears words 7–12 every 1.6 s itself; the add-on adds words 8, 11 and 12 to words 28–30 first (word 7
+has no total: a count that went down since the last read started again). Totals are 32-bit and wrap:
+take differences between reads (unsigned) and add them up, as bbstat and the Probe do. The cycle
+totals (words 39 and 41) wrap every ~10.7 s at 400 MHz, so read at least that often: a difference
+across a longer stretch is wrong without any sign of it.
 
 **Engine load** = Δ(word 39) / Δ(word 41) between two reads. One block is 32 frames, 666.7 µs at 48 kHz,
-so cycles a µs = Δ(word 41) / (Δ(word 36) × 666.7); about 480. A peak gap (word 42) much above 666.7 µs
+so cycles a µs = Δ(word 41) / (Δ(word 36) × 666.7); about 400 (measured on a bluebox desktop: the M7
+runs at 400 MHz, not the chip's 480 MHz top). A peak gap (word 42) much above 666.7 µs
 means the engine itself stalled: that tells a stall inside the bluebox from one on the host.
 
 ## How it hooks in

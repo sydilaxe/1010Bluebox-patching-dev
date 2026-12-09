@@ -354,6 +354,39 @@ class HostTool(unittest.TestCase):
         self.assertIn("~480 MHz", out)
 
 
+    def test_bbstat_wraps_and_windows(self):
+        """Replies 0.1 s apart over 30 s at 400 MHz: the cycle totals wrap, the silent count starts again."""
+        import shutil
+        import subprocess
+        import tempfile
+        cc = shutil.which("cc") or shutil.which("gcc")
+        if cc is None:
+            self.skipTest("no C compiler")
+        w = [0] * 43
+        w[0], w[1], w[2], w[3], w[4] = 0x314D4242, 1 | (172 << 16), 10000, 48000, 0xC0000
+        w[7], w[36], w[37], w[38], w[39], w[40], w[41], w[42] = 150, 1000, 120000, 156000, 4100000000, 266667, 4000000000, 274000
+        with tempfile.TemporaryDirectory() as d:
+            exe = os.path.join(d, "bbstat")
+            subprocess.run([cc, "-std=gnu11", "-O2", "-Wall", "-Wextra", "-Werror", "-o", exe,
+                            os.path.join(ROOT, "host", "bbstat.c")], check=True)
+            files = []
+            for i in range(301):
+                if i:
+                    w[2] += 100
+                    w[36] += 150
+                    w[39] = (w[39] + 150 * 120000) & 0xFFFFFFFF
+                    w[41] = (w[41] + 150 * 266667) & 0xFFFFFFFF
+                    w[7] = 0 if i % 16 == 0 else w[7] + (i == 3)
+                path = os.path.join(d, "r%03d.bin" % i)
+                with open(path, "wb") as f:
+                    f.write(struct.pack("<43I", *w))
+                files.append(path)
+            out = subprocess.run([exe, "-f"] + files, capture_output=True, text=True, check=True).stdout
+        self.assertIn("~400 MHz", out)
+        self.assertIn("load 45.0 %", out)
+        self.assertIn("(300 / 390 us of 667); peak gap between blocks 685 us", out)
+        self.assertIn("engine blocks played silent", out)
+
 def metrics_firmware_words():
     table = [p for p in MET["patches"] if not any(bytes.fromhex(p["old"])) and "code" not in p][0]
     raw = bytes.fromhex(table["new"])

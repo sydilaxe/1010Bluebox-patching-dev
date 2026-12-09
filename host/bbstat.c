@@ -9,9 +9,11 @@
  *   bbstat                 one snapshot, as text
  *   bbstat -w 100          every 100 ms, one line each, with what changed (Ctrl-C to stop)
  *   bbstat -w 100 -n 600   600 lines, then stop
+ *   bbstat -w 30000        a line every 30 s (it still reads every 500 ms: the cycle totals wrap every ~10 s)
  *   bbstat -c -w 100       the same as CSV (a header, then one row per sample)
- *   bbstat -r              reset the peaks (engine, period, fills) after reading (with -w: each read)
+ *   bbstat -r              reset the peaks (engine, period, fills) after reading (with -w: each line's)
  *   bbstat -f reply.bin    print a saved raw reply instead of asking a bluebox
+ *   bbstat -f a.bin b.bin  saved replies in order: the last, with what changed (clock, load) since the first
  *
  * Build:  cc -O2 -Wall -o bbstat bbstat.c
  * Brick:  zig cc -target aarch64-linux-gnu.2.28 -O2 -o bbstat bbstat.c
@@ -48,6 +50,36 @@ enum { /* word index in the reply */
 };
 
 typedef struct { uint32_t w[W_COUNT]; double t; } snap;
+
+/* What changed over a stretch of reads, added up a read at a time: the cycle totals wrap every ~10.7 s at
+ * the M7's 400 MHz, and the silent blocks (word 7) and the window counts start again every 1.6 s. */
+typedef struct {
+    uint64_t busy, period, blocks, out_missed, cap_drop_bytes, trims;
+    uint64_t out_drops, cap_missed, fb_missed, silent;
+} delta;
+
+/* a count kept as finished windows' total plus the current window's (a sum that went down: 0) */
+static uint32_t both(const uint32_t *v, const uint32_t *w, int total, int win)
+{
+    uint32_t d = (w[total] + w[win]) - (v[total] + v[win]);
+    return (int32_t)d < 0 ? 0 : d;
+}
+
+static void add(delta *d, const snap *a, const snap *b)
+{
+    const uint32_t *v = a->w, *w = b->w;
+    d->busy += w[W_BUSY_SUM] - v[W_BUSY_SUM];
+    d->period += w[W_PERIOD_SUM] - v[W_PERIOD_SUM];
+    d->blocks += w[W_BLOCKS] - v[W_BLOCKS];
+    d->out_missed += w[W_OUT_INC] - v[W_OUT_INC];
+    d->cap_drop_bytes += w[W_CAP_DROP_BYTES] - v[W_CAP_DROP_BYTES];
+    d->trims += w[W_TRIMS] - v[W_TRIMS];
+    d->out_drops += both(v, w, W_OUT_DROPS, W_WIN_OUT_DROPS);
+    d->cap_missed += both(v, w, W_CAP_INC, W_WIN_CAP_INC);
+    d->fb_missed += both(v, w, W_FB_INC, W_WIN_FB_INC);
+    /* the firmware clears it with its window: a count that went down started again */
+    d->silent += w[W_SILENT] >= v[W_SILENT] ? w[W_SILENT] - v[W_SILENT] : w[W_SILENT];
+}
 
 static volatile sig_atomic_t stop;
 static void on_signal(int s) { (void)s; stop = 1; }
@@ -138,15 +170,16 @@ static int get_file(const char *path, snap *s)
 
 static unsigned fill(uint32_t write, uint32_t read) { return ((write - read + RING) % RING) / FRAME; }
 static double fb_hz(uint32_t fb) { return fb * 1000.0 / 16384.0; }
-/* Cycles a microsecond, from the engine's own block period (32 frames at the stream's rate). */
-static double mhz(const snap *a, const snap *b)
+#define BLOCK_US (32e6 / 48000) /* one engine block: 32 frames at 48 kHz */
+/* Cycles a microsecond: from the blocks between reads when there are some, else from the last block's
+ * period alone (one block: a rough figure). 0 if neither. */
+static double mhz(const delta *d, const snap *s)
 {
-    uint32_t blocks = b->w[W_BLOCKS] - a->w[W_BLOCKS], per = b->w[W_PERIOD_SUM] - a->w[W_PERIOD_SUM];
-    if (blocks < 2) return 0;
-    return per / (blocks * 32.0 / 48000.0) / 1e6;
+    if (d && d->blocks >= 2) return d->period / (d->blocks * BLOCK_US);
+    return s->w[W_PERIOD_LAST] / BLOCK_US;
 }
 
-static void print_one(const snap *s)
+static void print_one(const snap *s, const delta *d)
 {
     const uint32_t *w = s->w;
     printf("bluebox metrics (layout 1), up %.1f s, connections %u\n", w[W_TICK] / 1000.0, w[W_CONNECTS]);
@@ -156,7 +189,7 @@ static void print_one(const snap *s)
     printf("  playback      %s, fill %u frames; low/high %u/%u (all), %u/%u (last 1.6 s window)\n",
            w[W_P_RUN] & 0xff ? "running" : "stopped", fill(w[W_P_WRITE], w[W_P_READ]), w[W_PMIN], w[W_PMAX],
            w[W_PMIN_LAST], w[W_PMAX_LAST]);
-    printf("                packets dropped (ring full) %u, missed %u; engine blocks played silent %u\n",
+    printf("                packets dropped (ring full) %u, missed %u; engine blocks played silent %u (this 1.6 s window)\n",
            w[W_OUT_DROPS] + w[W_WIN_OUT_DROPS], w[W_OUT_INC], w[W_SILENT]);
     printf("  capture       %s, fill %u frames; low/high %u/%u; trims %u\n",
            w[W_C_RUN] & 0xff ? "running" : "stopped", fill(w[W_C_WRITE], w[W_C_READ]),
@@ -164,13 +197,14 @@ static void print_one(const snap *s)
     printf("                frames dropped (ring full) %u in %u blocks; packets missed %u\n",
            w[W_CAP_DROP_BYTES] / FRAME, w[W_CAP_DROP_EVENTS], w[W_CAP_INC] + w[W_WIN_CAP_INC]);
     printf("  feedback ep   reads missed %u\n", w[W_FB_INC] + w[W_WIN_FB_INC]);
-    double f = w[W_BLOCKS] > 1 && w[W_PERIOD_SUM] ? w[W_PERIOD_SUM] / ((w[W_BLOCKS] - 1) * 32.0 / 48000.0) / 1e6 : 0;
+    double f = mhz(d, s);
     printf("  engine        %u blocks; last %u cycles, peak %u", w[W_BLOCKS], w[W_BUSY_LAST], w[W_BUSY_MAX]);
-    if (f > 0)
-        printf(" (%.0f / %.0f us of %.0f); peak gap between blocks %.0f us; ~%.0f MHz\n",
-               w[W_BUSY_LAST] / f, w[W_BUSY_MAX] / f, 32e6 / 48000, w[W_PERIOD_MAX] / f, f);
-    else
-        printf("\n");
+    if (f > 0) {
+        printf(" (%.0f / %.0f us of %.0f); peak gap between blocks %.0f us; ~%.0f MHz", w[W_BUSY_LAST] / f,
+               w[W_BUSY_MAX] / f, BLOCK_US, w[W_PERIOD_MAX] / f, f);
+        if (d && d->period) printf("; load %.1f %%", 100.0 * d->busy / d->period);
+    }
+    printf("\n");
 }
 
 static void header(void)
@@ -180,36 +214,28 @@ static void header(void)
            "gap_peak_us,blocks\n");
 }
 
-/* One line with what changed since a, CSV or text. */
-static void print_delta(const snap *a, const snap *b, double t0, int csv)
+/* One line: the state at b, and what changed over d, CSV or text. */
+static void print_delta(const delta *d, const snap *b, double t0, int csv)
 {
-    const uint32_t *w = b->w, *v = a->w;
-    double f = mhz(a, b);
-    uint32_t busy = w[W_BUSY_SUM] - v[W_BUSY_SUM], per = w[W_PERIOD_SUM] - v[W_PERIOD_SUM];
-    double load = per ? 100.0 * busy / per : 0;
-    uint32_t out_drops = (w[W_OUT_DROPS] + w[W_WIN_OUT_DROPS]) - (v[W_OUT_DROPS] + v[W_WIN_OUT_DROPS]);
-    uint32_t cap_missed = (w[W_CAP_INC] + w[W_WIN_CAP_INC]) - (v[W_CAP_INC] + v[W_WIN_CAP_INC]);
-    uint32_t fb_missed = (w[W_FB_INC] + w[W_WIN_FB_INC]) - (v[W_FB_INC] + v[W_WIN_FB_INC]);
-    /* the firmware clears its window counters every 1.6 s; a sum that went down crossed a window */
-    if ((int32_t)out_drops < 0) out_drops = 0;
-    if ((int32_t)cap_missed < 0) cap_missed = 0;
-    if ((int32_t)fb_missed < 0) fb_missed = 0;
+    const uint32_t *w = b->w;
+    double f = mhz(d, b), load = d->period ? 100.0 * d->busy / d->period : 0;
     if (csv) {
-        printf("%.3f,%u,%u,%.3f,%d,%d,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%u,%.2f,%.0f,%.0f,%u\n",
+        printf("%.3f,%u,%u,%.3f,%d,%d,%u,%u,%u,%llu,%llu,%llu,%u,%u,%u,%llu,%llu,%llu,%llu,%.2f,%.0f,%.0f,%llu\n",
                b->t - t0, w[W_TICK], w[W_RATE], fb_hz(w[W_FB]), (int32_t)w[W_INTEG], (int32_t)w[W_TREND],
-               fill(w[W_P_WRITE], w[W_P_READ]), w[W_PMIN], w[W_PMAX], out_drops, w[W_OUT_INC] - v[W_OUT_INC],
-               w[W_SILENT] - v[W_SILENT], fill(w[W_C_WRITE], w[W_C_READ]), w[W_CAP_MIN] / FRAME,
-               w[W_CAP_MAX] / FRAME, (w[W_CAP_DROP_BYTES] - v[W_CAP_DROP_BYTES]) / FRAME, cap_missed,
-               w[W_TRIMS] - v[W_TRIMS], fb_missed, load, f ? w[W_BUSY_MAX] / f : 0, f ? w[W_PERIOD_MAX] / f : 0,
-               w[W_BLOCKS] - v[W_BLOCKS]);
+               fill(w[W_P_WRITE], w[W_P_READ]), w[W_PMIN], w[W_PMAX], (unsigned long long)d->out_drops,
+               (unsigned long long)d->out_missed, (unsigned long long)d->silent, fill(w[W_C_WRITE], w[W_C_READ]),
+               w[W_CAP_MIN] / FRAME, w[W_CAP_MAX] / FRAME, (unsigned long long)(d->cap_drop_bytes / FRAME),
+               (unsigned long long)d->cap_missed, (unsigned long long)d->trims, (unsigned long long)d->fb_missed, load,
+               f ? w[W_BUSY_MAX] / f : 0, f ? w[W_PERIOD_MAX] / f : 0, (unsigned long long)d->blocks);
         return;
     }
-    printf("%7.2fs fb %.3f  play %3u (%u-%u) drop %u miss %u silent %u  cap %3u (%u-%u) drop %u miss %u trim %u"
-           "  fbmiss %u  load %.1f%% peak %.0fus gap %.0fus\n",
-           b->t - t0, fb_hz(w[W_FB]), fill(w[W_P_WRITE], w[W_P_READ]), w[W_PMIN], w[W_PMAX], out_drops,
-           w[W_OUT_INC] - v[W_OUT_INC], w[W_SILENT] - v[W_SILENT], fill(w[W_C_WRITE], w[W_C_READ]),
-           w[W_CAP_MIN] / FRAME, w[W_CAP_MAX] / FRAME, (w[W_CAP_DROP_BYTES] - v[W_CAP_DROP_BYTES]) / FRAME,
-           cap_missed, w[W_TRIMS] - v[W_TRIMS], fb_missed, load, f ? w[W_BUSY_MAX] / f : 0,
+    printf("%7.2fs fb %.3f  play %3u (%u-%u) drop %llu miss %llu silent %llu  cap %3u (%u-%u) drop %llu miss %llu trim %llu"
+           "  fbmiss %llu  load %.1f%% peak %.0fus gap %.0fus\n",
+           b->t - t0, fb_hz(w[W_FB]), fill(w[W_P_WRITE], w[W_P_READ]), w[W_PMIN], w[W_PMAX],
+           (unsigned long long)d->out_drops, (unsigned long long)d->out_missed, (unsigned long long)d->silent,
+           fill(w[W_C_WRITE], w[W_C_READ]), w[W_CAP_MIN] / FRAME, w[W_CAP_MAX] / FRAME,
+           (unsigned long long)(d->cap_drop_bytes / FRAME), (unsigned long long)d->cap_missed,
+           (unsigned long long)d->trims, (unsigned long long)d->fb_missed, load, f ? w[W_BUSY_MAX] / f : 0,
            f ? w[W_PERIOD_MAX] / f : 0);
 }
 
@@ -225,14 +251,21 @@ int main(int argc, char **argv)
         case 'r': reset = 1; break;
         case 'f': file = optarg; break;
         default:
-            fprintf(stderr, "usage: bbstat [-w ms [-n count]] [-c] [-r] | bbstat -f reply.bin\n");
+            fprintf(stderr, "usage: bbstat [-w ms [-n count]] [-c] [-r] | bbstat -f reply.bin [later.bin ...]\n");
             return 2;
         }
     }
     snap a, b;
     if (file) {
         if (get_file(file, &a)) return 1;
-        print_one(&a);
+        delta d = {0};
+        int more = optind < argc;
+        for (; optind < argc; optind++) {
+            if (get_file(argv[optind], &b)) return 1;
+            add(&d, &a, &b);
+            a = b;
+        }
+        print_one(&a, more ? &d : NULL);
         return 0;
     }
     int fd = open_bluebox();
@@ -240,21 +273,36 @@ int main(int argc, char **argv)
         fprintf(stderr, "bbstat: no bluebox (368e:0018) found, or no access (run as root)\n");
         return 1;
     }
-    if (get(fd, reset, &a)) return 1;
+    if (get(fd, reset && every, &a)) return 1;
     if (!every) {
-        print_one(&a);
+        /* a second read half a second on: the clock and the load from 750 blocks, not one */
+        delta d = {0};
+        usleep(500000);
+        if (get(fd, reset, &b)) return 1;
+        add(&d, &a, &b);
+        print_one(&b, &d);
         return 0;
     }
     signal(SIGINT, on_signal);
     signal(SIGTERM, on_signal);
     if (csv) header();
     double t0 = a.t;
+    /* read at least every 500 ms (the cycle totals wrap every ~10.7 s); a line every `every` ms */
+    int step = every < 500 ? every : 500;
     for (int k = 0; !stop && (!count || k < count); k++) {
-        usleep(every * 1000);
-        if (get(fd, reset, &b)) return 1;
-        print_delta(&a, &b, t0, csv);
+        delta d = {0};
+        double due = a.t + every / 1000.0;
+        int last;
+        do {
+            double left = (due - now()) * 1000;
+            last = left <= step;
+            usleep((useconds_t)((last ? (left > 0 ? left : 0) : step) * 1000));
+            if (get(fd, reset && last, &b)) return 1; /* -r: the peaks start again with each line */
+            add(&d, &a, &b);
+            a = b;
+        } while (!stop && !last);
+        print_delta(&d, &b, t0, csv);
         fflush(stdout);
-        a = b;
     }
     return 0;
 }
