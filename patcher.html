@@ -1,0 +1,187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>bluebox USB latency patch</title>
+<style>
+  :root { color-scheme: light dark; --fg: #1d2430; --muted: #5b6676; --bg: #f6f7f9; --card: #fff;
+          --line: #d8dde5; --accent: #2f6d93; --ok: #1f7a4d; --bad: #b3261e; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg: #e6e9ee; --muted: #9aa5b4; --bg: #14181e; --card: #1c222a; --line: #313a46;
+            --accent: #6fb0d8; --ok: #5cc28f; --bad: #f08a80; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--fg);
+         background: var(--bg); }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .warn { border-left: 4px solid var(--accent); background: var(--card); padding: 12px 16px; margin: 0 0 24px;
+          border-radius: 0 8px 8px 0; }
+  #drop { display: block; border: 2px dashed var(--line); border-radius: 12px; background: var(--card);
+          padding: 36px 20px; text-align: center; cursor: pointer; }
+  #drop:hover, #drop.over, #drop:focus-within { border-color: var(--accent); }
+  #drop input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  #status { margin: 20px 0 8px; min-height: 1.5em; font-weight: 600; }
+  #status.ok { color: var(--ok); } #status.bad { color: var(--bad); }
+  .hash { font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); word-break: break-all; }
+  button { font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 8px;
+           padding: 10px 18px; cursor: pointer; margin-top: 12px; }
+  button[hidden] { display: none; }
+  table { width: 100%; border-collapse: collapse; margin-top: 28px; background: var(--card); border-radius: 8px;
+          overflow: hidden; font-size: .9rem; }
+  th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { color: var(--muted); font-weight: 600; }
+  td:nth-child(-n+2), th:nth-child(-n+2) { white-space: nowrap; }
+  td code { font: 12px ui-monospace, SFMono-Regular, Menlo, monospace; }
+  footer { margin-top: 32px; color: var(--muted); font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>bluebox USB latency patch</h1>
+  <p class="sub" id="sub"></p>
+  <p class="warn">Unofficial: not made, endorsed or supported by 1010music. Keep your original
+    <code>BLUEBOX.BIN</code> and back up your projects. Your file never leaves this page: nothing is uploaded.</p>
+
+  <label id="drop">
+    <input type="file" id="file" accept=".bin,.BIN">
+    <strong>Drop your BLUEBOX.BIN here</strong> or click to choose it.<br>
+    <span class="hash">The official desktop 1.5.2 file to patch it, or a patched one to restore the official file.</span>
+  </label>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <div class="hash" id="detail"></div>
+  <button id="go" hidden></button>
+
+  <table>
+    <thead><tr><th>Address</th><th>Group</th><th>What changes</th></tr></thead>
+    <tbody id="changes"></tbody>
+  </table>
+
+  <footer>Source, notes and the command-line patcher:
+    <a href="https://github.com/sydilaxe/1010bluebox-patching-dev">sydilaxe/1010bluebox-patching-dev</a>.</footer>
+</main>
+
+<!-- The patch table. Generated from patches.json by tools/build_html.py; tests check they match. -->
+<script id="manifest" type="application/json">
+{"name":"bluebox USB latency patch","version":"1.0.0","firmware":"1010music bluebox desktop 1.5.2","shows":"1.5.3u","base":"0x08040000","size":1102620,"stock_sha256":"38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126","patches":[{"group":"USB rings","address":"0x08065146","old":"4010","new":"8010","asm_old":"asrs r0, r0, #1","asm_new":"asrs r0, r0, #2","what":"Capture ring pre-fill on SET_INTERFACE: half the ring becomes a quarter (192 to 96 frames)."},{"group":"USB rings","address":"0x08065210","old":"4010","new":"8010","asm_old":"asrs r0, r0, #1","asm_new":"asrs r0, r0, #2","what":"Playback ring pre-fill on SET_INTERFACE: half the ring becomes a quarter (192 to 96 frames)."},{"group":"USB rings","address":"0x08065ce0","old":"a1f1c002","new":"a1f22012","asm_old":"sub.w r2, r1, #0xc0","asm_new":"subw r2, r1, #0x120","what":"Playback feedback target, which the loop reads as free space: 192 free becomes 288 free, so the ring is held at 96 frames."},{"group":"USB rings","address":"0x08065d10","old":"a1f1b906","new":"a1f21916","asm_old":"sub.w r6, r1, #0xb9","asm_new":"subw r6, r1, #0x119","what":"The same target below it (inside an IT LT block), keeping its 7-frame step."},{"group":"USB rings","address":"0x0804c788","old":"9f2b","new":"3f2b","asm_old":"cmp r3, #0x9f","asm_new":"cmp r3, #0x3f","what":"For a host that doesn't read the feedback endpoint, the engine slips a frame to keep the playback ring in a window: its low edge, 160 to 64 frames. Linux reads feedback, so the Brick never takes this path."},{"group":"USB rings","address":"0x0804c936","old":"e02e","new":"802e","asm_old":"cmp r6, #0xe0","asm_new":"cmp r6, #0x80","what":"The same window's high edge, 224 to 128 frames."},{"group":"USB rings","address":"0x0804c93c","old":"e021","new":"8021","asm_old":"movs r1, #0xe0","asm_new":"movs r1, #0x80","what":"The same high edge, its second use (a MOVLT inside an IT block; decoded alone it reads as MOVS)."},{"group":"Version","address":"0x080dff00","old":"0000000000000000","new":"312e352e33750000","what":"The text \"1.5.3u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."},{"group":"Version","address":"0x081315a0","old":"d06b1408","new":"00ff0d08","what":"TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.3u\" instead of \"1.5.2\"."},{"group":"Version","address":"0x0813a1f4","old":"d06b1408","new":"00ff0d08","what":"Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.3u\"."},{"group":"Version","address":"0x08141ab4","old":"d06b1408","new":"00ff0d08","what":"Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.3u\"."}]}
+</script>
+
+<!-- Patching logic: no DOM here, so tests can run it on its own. -->
+<script id="logic">
+const BB = (() => {
+  const hex = (s) => Uint8Array.from(s.match(/../g).map((b) => parseInt(b, 16)));
+  async function sha256(bytes) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", bytes));
+    return Array.from(h, (b) => b.toString(16).padStart(2, "0")).join("");
+  }
+  // The file with every patch made (or undone); throws if a site isn't as expected.
+  function apply(data, m, restore) {
+    const base = parseInt(m.base, 16), out = new Uint8Array(data);
+    for (const p of m.patches) {
+      const src = hex(restore ? p.new : p.old), dst = hex(restore ? p.old : p.new);
+      const o = parseInt(p.address, 16) - base;
+      if (o < 0 || o + src.length > out.length) throw new Error("unexpected bytes at " + p.address);
+      for (let i = 0; i < src.length; i++)
+        if (out[o + i] !== src[i]) throw new Error("unexpected bytes at " + p.address);
+      out.set(dst, o);
+    }
+    return out;
+  }
+  // "stock", "patched" or null. Patched: every site patched and, undone, exactly the official file.
+  async function identify(data, m) {
+    if (data.length !== m.size) return null;
+    if (await sha256(data) === m.stock_sha256) return "stock";
+    try {
+      if (await sha256(apply(data, m, true)) === m.stock_sha256) return "patched";
+    } catch (e) { /* not ours */ }
+    return null;
+  }
+  // Patch or restore, then check the result both ways; throws if anything doesn't hold.
+  async function convert(data, m, restore) {
+    const kind = await identify(data, m);
+    if (kind === null) throw new Error("not the official " + m.firmware + " BLUEBOX.BIN, nor this patch's output");
+    if (restore !== (kind === "patched")) throw new Error("the file is already " + (kind === "stock" ? "official" : "patched"));
+    const out = apply(data, m, restore);
+    const ok = restore ? (await sha256(out)) === m.stock_sha256 : (await identify(out, m)) === "patched";
+    if (!ok || out.length !== m.size) throw new Error("output integrity check failed");
+    return out;
+  }
+  return { sha256, apply, identify, convert };
+})();
+if (typeof module !== "undefined") module.exports = BB;
+</script>
+
+<script>
+(() => {
+  const m = JSON.parse(document.getElementById("manifest").textContent);
+  const $ = (id) => document.getElementById(id);
+  const label = m.firmware.replace(/ [^ ]+$/, " ");
+  $("sub").textContent = "For the " + m.firmware + ". Halves the two USB audio buffers inside the bluebox " +
+    "(about 4 ms less round trip); the patched bluebox shows " + m.shows + ". Patch version " + m.version + ".";
+  for (const p of m.patches) {
+    const tr = document.createElement("tr");
+    for (const t of [p.address, p.group, p.what]) {
+      const td = document.createElement("td");
+      if (t === p.address) { const c = document.createElement("code"); c.textContent = t; td.append(c); }
+      else td.textContent = t;
+      tr.append(td);
+    }
+    $("changes").append(tr);
+  }
+
+  let current = null;
+  function status(text, cls) { $("status").textContent = text; $("status").className = cls || ""; }
+
+  async function load(file) {
+    $("go").hidden = true; $("detail").textContent = ""; current = null;
+    status("Checking " + file.name + "…");
+    const data = new Uint8Array(await file.arrayBuffer());
+    const kind = await BB.identify(data, m);
+    $("detail").textContent = "sha256 " + await BB.sha256(data);
+    if (kind === null) {
+      status("Not the official " + m.firmware + " BLUEBOX.BIN, nor this patch's output. Refused.", "bad");
+      return;
+    }
+    current = { data, restore: kind === "patched" };
+    if (kind === "stock") {
+      status("Official " + m.firmware + ": ready to patch.", "ok");
+      $("go").textContent = "Patch and download BLUEBOX.BIN";
+    } else {
+      status(label + m.shows + " (this patch): ready to restore the official " + m.firmware + ".", "ok");
+      $("go").textContent = "Restore the official file and download it";
+    }
+    $("go").hidden = false;
+  }
+
+  $("go").addEventListener("click", async () => {
+    if (!current) return;
+    try {
+      const out = await BB.convert(current.data, m, current.restore);
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([out], { type: "application/octet-stream" }));
+      a.download = "BLUEBOX.BIN";
+      document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+      status((current.restore ? "Restored the official file" : "Patched: the bluebox will show " + m.shows) +
+        ". Checked both ways before the download.", "ok");
+      $("detail").textContent = "sha256 " + await BB.sha256(out);
+    } catch (e) {
+      status("Nothing written: " + e.message + ".", "bad");
+    }
+  });
+
+  $("file").addEventListener("change", (e) => e.target.files[0] && load(e.target.files[0]));
+  const drop = $("drop");
+  drop.addEventListener("dragover", (e) => { e.preventDefault(); drop.classList.add("over"); });
+  drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+  drop.addEventListener("drop", (e) => {
+    e.preventDefault(); drop.classList.remove("over");
+    if (e.dataTransfer.files[0]) load(e.dataTransfer.files[0]);
+  });
+})();
+</script>
+</body>
+</html>
