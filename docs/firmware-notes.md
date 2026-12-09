@@ -156,6 +156,12 @@ too: Cobalt runs its UI code from it.
 The rings' size, the clock, the feedback loop's maths, packet handling, MIDI, the mixer, recording,
 the SD card, the descriptors other than the two packet sizes and `bcdDevice`.
 
+## Add-ons
+
+The metrics add-on ([metrics.md](metrics.md)) hooks the capture IN handler, the capture ring writer,
+the engine loop, the feedback loop's 1.6 s window, the standard device request handler and the audio
+class table. Its notes cover what each hook keeps intact.
+
 ## The feedback value
 
 3 bytes, 10.14, nominal `0x0c0000` (48.0). It lives in `.bss` (`0x2400941c`), so it's **0 until the

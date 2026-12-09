@@ -115,6 +115,13 @@ Stalls of ~60 ms at no fixed interval point at the host or the hub, not the blue
 - Expected sizes: OUT 288 bytes, 294 when the host adds a frame; IN 288, or 282 / 294 following the
   playback trend; feedback 3 bytes.
 
+### Inside the bluebox: the metrics add-on
+
+With the metrics add-on ([metrics.md](metrics.md)), `bbstat -c -w 100` beside a Probe run logs what the
+bluebox saw: its buffer fills, packets dropped or missed each way, capture trims, and the engine's load
+and longest gap between blocks. A 60 ms stall with no gap in the engine and no missed packets was on the
+host's side.
+
 ### Telling builds apart
 
 `bcdDevice` reads 1.13 on the official firmware, and each patch build has its own:
@@ -124,6 +131,7 @@ Stalls of ~60 ms at no fixed interval point at the host or the hub, not the blue
 | 1.13 | official 1.5.2 |
 | 1.53 | 1.5.3u, patch 1.1.0 |
 | 1.54 | 1.5.3u, patch 1.1.1 (same audio changes as 1.1.0) |
+| 1.55 | 1.5.3u, patch 1.1.1 + metrics add-on 1.0.0 |
 
 Builds you make yourself with other changes keep the number they started from, so still label each
 run with the SHA-256 of the file you flashed.

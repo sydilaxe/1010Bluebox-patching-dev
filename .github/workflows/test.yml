@@ -20,9 +20,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install capstone and unicorn
+      - name: Install capstone, unicorn and keystone
         run: pip install -r requirements-dev.txt
-      - name: Python tests (table, encodings, patcher)
+      - name: Python tests (tables, encodings, emulated routines, patcher, bbstat)
         run: python3 -m unittest discover -s tests -v
       - name: The browser patcher's logic
         run: node tests/test_browser.cjs

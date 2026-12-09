@@ -72,6 +72,21 @@ python3 patch_bluebox.py patched/BLUEBOX.BIN --restore --output original/BLUEBOX
 
 You get the official 1.5.2 file back, byte for byte.
 
+## Add-on: metrics
+
+An optional extra on top of the patch: counters inside the bluebox (buffer fills, dropped and missed
+packets, engine load and stalls), which the host reads over USB while audio runs, with
+[host/bbstat.c](host/bbstat.c). It costs well under 0.1 % of the bluebox's processor.
+
+```sh
+python3 patch_bluebox.py BLUEBOX.BIN --addon metrics --output metrics/BLUEBOX.BIN
+python3 patch_bluebox.py metrics/BLUEBOX.BIN --output patched/BLUEBOX.BIN      # take it off again
+```
+
+The bluebox reports release 1.55 with it, 1.54 without. Taking it off gives the patched file back byte
+for byte, and `--restore` still goes all the way to the official file. Details:
+[docs/metrics.md](docs/metrics.md).
+
 ## Stability
 
 - **The risk:** each direction keeps 2 ms of slack instead of 4. A computer that stops sending audio
@@ -95,12 +110,14 @@ You get the official 1.5.2 file back, byte for byte.
 | [patcher.html](patcher.html) | the browser patcher: one file, its table copied in by `tools/build_html.py` |
 | [docs/firmware-notes.md](docs/firmware-notes.md) | the USB audio path in the firmware, with addresses |
 | [docs/testing.md](docs/testing.md) | testing on a bluebox |
-| `tools/` | reading the firmware: `usb_descriptors.py`, `disasm.py`, `refs.py`, `strings.py` (the disassembler needs `pip install capstone`) |
+| [addons/](addons) | add-ons on top of the patch: [metrics](docs/metrics.md) |
+| [host/bbstat.c](host/bbstat.c) | reads the metrics on Linux (the Brick) |
+| `tools/` | reading the firmware: `usb_descriptors.py`, `disasm.py`, `refs.py`, `strings.py` (the disassembler needs `pip install capstone`); `metrics_asm.py` assembles the metrics add-on (keystone) |
 | `tests/` | the tests (below) |
 
 ```sh
 pip install -r requirements-dev.txt
-python3 -m unittest discover -s tests -v          # table, encodings, the capture routine emulated, patcher
+python3 -m unittest discover -s tests -v          # tables, encodings, every added routine emulated, patcher, bbstat
 node tests/test_browser.cjs                       # the page's own logic, same cases
 BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN python3 -m unittest discover -s tests -v
 BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN node tests/test_browser.cjs
