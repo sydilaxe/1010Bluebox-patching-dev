@@ -21,7 +21,12 @@ On a TrimUI Brick with brickio: `ua_latency_test` at 64 frames, three runs each,
 On a computer: a loopback (out 1 to in 1) and your DAW's round-trip measurement, or
 [jack_iodelay](https://github.com/jackaudio/tools) / Ableton's driver error compensation test.
 
-Expected: the patched round trip is about **4 ms shorter** at every buffer size.
+With BrickIO Probe: loop out 1 to in 1 and compare the round trip less ALSA's buffers (the
+"remainder") with the official firmware's.
+
+Expected: 1.0 takes about 2 ms off (the playback ring). 1.1 should take up to **~8 ms** off in all
+(the capture ring no longer sits full). `lsusb -v` should show `bcdDevice 1.53` and
+`wMaxPacketSize 0x0126` on both audio endpoints.
 
 ## 3. Stability
 

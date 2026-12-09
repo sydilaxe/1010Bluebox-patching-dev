@@ -29,8 +29,18 @@ The configuration descriptor is at `0x08089f90` in the file, `0x240000a8` in RAM
 | Rate | 48 kHz only (one discrete rate) |
 | Format | 2 channels each way, 24 bits in 3 bytes (`S24_3LE`) only |
 | Playback | interface 1, EP `0x01`: isochronous **asynchronous**, up to 320 bytes (53 frames), `bSynchAddress` `0x81` |
+| Release | `bcdDevice` 1.13 (`0x0807623c`) |
 | Feedback | EP `0x81`: 3 bytes (10.14), `bInterval` 1, `bRefresh` 4 (Linux reads it every 16 ms) |
 | Capture | interface 2, EP `0x82`: isochronous asynchronous, up to 320 bytes |
+
+High speed isn't possible in firmware: `USB_CoreInit` (`0x08063318`) selects the chip's embedded
+full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the board doesn't have.
+
+**The patch declares 294 bytes on both audio endpoints** (`0x0808a006`, `0x0808a043`), the most a
+packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
+firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
+translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
+reports `bcdDevice` 1.53**, so a host can tell the firmware apart.
 
 ## The two rings
 
@@ -93,7 +103,20 @@ adds a frame below 160 frames, or drops one above max(block, 224). **The patch m
 ### Capture: IN packets (`0x08065410`)
 
 Each IN packet is 288 bytes, ±6 by the playback trend (`0x24009414`, then cleared), or what the ring
-holds if that's less. Nothing else steers the capture ring. With playback beside it, it follows the
+holds if that's less. Nothing else steers the capture ring.
+
+**The capture ring sits full.** The engine writes into it from SET_INTERFACE on, but the host starts
+reading IN packets a few milliseconds later, and the writer drops what doesn't fit. By the first IN
+packet the ring holds 384 frames (8 ms), and since the host then reads exactly what's recorded, it
+stays there. That's why the 1.0 change to the capture pre-fill measured as nothing: only the playback
+half of the 4 ms showed up (round trip less the host's buffers, about 2 ms lower on a Brick).
+
+**The patch adds a check** where the IN handler loads the ring's indexes (`0x0806545a`, now a `bl` to
+`0x080dff10`, in the empty gap). The routine does the same `ldrd`, and if the ring holds more than
+192 frames, moves the read index to 96 frames behind the write index (stored back, so the handler and
+the ring agree) before returning. In a running stream the ring holds ~96 frames, so it acts once at
+the start. If a capture-only stream drifts up, it skips 96 frames once in a long while instead of
+going full. The tests run it in an emulator (`tests/test_patches.py`, `CaptureTrim`). With playback beside it, it follows the
 host's clock through those ±1 frames. **Alone it has no correction**: the bluebox's clock and USB's
 drift apart, and the ring slowly fills or empties until a packet is short or a block is dropped.
 That's inferred from the code and hasn't been observed.
@@ -109,9 +132,9 @@ ring, runs the mixer and writes the capture ring (`0x08065e0c`, 192 bytes = 32 f
 | Part | Stock | Patched |
 |---|---|---|
 | Playback ring | 192 frames, 4 ms | 96 frames, 2 ms |
-| Capture ring | 192 frames, 4 ms | 96 frames, 2 ms |
+| Capture ring | full, 384 frames, 8 ms | 96 frames, 2 ms (1.1) |
 | Engine blocks, in and out | ~1.3 ms | ~1.3 ms |
-| **Round trip** | **~9.5 ms** | **~5.5 ms** |
+| **Round trip** | **~13.5 ms** | **~5.5 ms** |
 
 The codec's converters add a little more on each side. On a TrimUI Brick (Linux) the measured round
 trip at 64 frames, 3 periods, was 19.6 ms with the stock firmware, so about half of it was the bluebox.
@@ -130,4 +153,12 @@ too: Cobalt runs its UI code from it.
 ## Not changed
 
 The rings' size, the clock, the feedback loop's maths, packet handling, MIDI, the mixer, recording,
-the SD card, the descriptors.
+the SD card, the descriptors other than the two packet sizes and `bcdDevice`.
+
+## The feedback value
+
+3 bytes, 10.14, nominal `0x0c0000` (48.0). It lives in `.bss` (`0x2400941c`), so it's **0 until the
+first 1.6 s window** after the stream starts; Linux ignores a zero feedback value and keeps the nominal
+rate. After that it moves at most once every 1.6 s, by small steps. The loop can't produce a 60 ms
+stall: if the ring runs dry the engine plays silence for one 32-frame block and goes on, and if it
+overflows a 1 ms packet is dropped. A 60 ms gap is more likely the host or the hub.

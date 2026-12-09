@@ -93,7 +93,7 @@ def main(argv=None):
         return 1
     print("%s: %s\n  sha256 %s" % (a.firmware, describe(kind, m), sha256(data)))
     for p in m["patches"]:
-        print("  %s  %-9s %s" % (p["address"], p["group"], p["what"]))
+        print("  %s  %-12s %s" % (p["address"], p["group"], p["what"]))
     if a.check:
         return 0
     if not a.output:

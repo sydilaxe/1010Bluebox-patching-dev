@@ -20,7 +20,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
-      - name: Install capstone
+      - name: Install capstone and unicorn
         run: pip install -r requirements-dev.txt
       - name: Python tests (table, encodings, patcher)
         run: python3 -m unittest discover -s tests -v

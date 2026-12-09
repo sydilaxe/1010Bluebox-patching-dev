@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import random
+import struct
 import subprocess
 import sys
 import unittest
@@ -26,6 +27,11 @@ try:
     import capstone
 except ImportError:  # the decode test says so rather than passing quietly
     capstone = None
+try:
+    import unicorn
+    from unicorn import arm_const as uc_arm
+except ImportError:
+    unicorn = None
 
 
 def sites():
@@ -66,6 +72,20 @@ class Table(unittest.TestCase):
                     self.assertEqual(sum(i.size for i in ins), len(code))
                     self.assertEqual(norm(ins[0].mnemonic + " " + ins[0].op_str), norm(want))
 
+    def test_new_code_decodes_as_stated(self):
+        if capstone is None:
+            self.skipTest("capstone not installed")
+        md = capstone.Cs(capstone.CS_ARCH_ARM, capstone.CS_MODE_THUMB | capstone.CS_MODE_MCLASS)
+        norm = lambda s: " ".join(s.replace(",", ", ").split())  # noqa: E731
+        for a, old, new, p in sites():
+            if "code" not in p:
+                continue
+            with self.subTest(p["address"]):
+                self.assertEqual(old, b"\0" * len(old), "new code goes only where the file has nothing")
+                ins = list(md.disasm(new, a))
+                self.assertEqual(sum(i.size for i in ins), len(new), "every byte decodes")
+                self.assertEqual([norm(i.mnemonic + " " + i.op_str) for i in ins], [norm(c) for c in p["code"]])
+
     def test_version_labels_point_at_the_new_text(self):
         text = [p for p in M["patches"] if bytes.fromhex(p["new"]).startswith(M["shows"].encode() + b"\0")]
         self.assertEqual(len(text), 1, "one site writes the shown version, NUL-terminated")
@@ -89,6 +109,54 @@ class Table(unittest.TestCase):
         r = subprocess.run([sys.executable, os.path.join(ROOT, "tools", "build_html.py"), "--check"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class CaptureTrim(unittest.TestCase):
+    """The capture routine run on an emulated Cortex-M (Thumb), on ring states around its limits."""
+
+    RING, RET, SIZE = 0x24001000, 0x0800_0100, 0x900
+
+    def run_trim(self, write, read):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        p = next(p for p in M["patches"] if "code" in p)
+        code_at = int(p["address"], 16)
+        uc = unicorn.Uc(unicorn.UC_ARCH_ARM, unicorn.UC_MODE_THUMB | unicorn.UC_MODE_MCLASS)
+        uc.mem_map(0x08000000, 0x200000)
+        uc.mem_map(0x24000000, 0x10000)
+        uc.mem_write(code_at, bytes.fromhex(p["new"]))
+        uc.mem_write(self.RET, b"\x00\xbf")                       # nop: where "bx lr" returns to
+        ring = struct.pack("<IIIIII", 0x24002000, self.SIZE, 6, 0, write, read)
+        uc.mem_write(self.RING, ring)
+        uc.reg_write(uc_arm.UC_ARM_REG_R0, self.RING)
+        uc.reg_write(uc_arm.UC_ARM_REG_LR, self.RET | 1)
+        uc.reg_write(uc_arm.UC_ARM_REG_SP, 0x24008000)
+        uc.emu_start(code_at | 1, self.RET, count=64)
+        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_PC), self.RET, "returned")
+        r2, r6 = uc.reg_read(uc_arm.UC_ARM_REG_R2), uc.reg_read(uc_arm.UC_ARM_REG_R6)
+        stored = struct.unpack("<I", uc.mem_read(self.RING + 0x14, 4))[0]
+        self.assertEqual(r2, write, "r2 is the write position, as the instruction it replaces gave")
+        self.assertEqual(r6, stored, "r6 is the read position, as stored")
+        return stored
+
+    def fill(self, write, read):
+        return (write - read) % self.SIZE // 6
+
+    def test_left_alone_up_to_192_frames(self):
+        for write, read in ((0, 0), (600, 0), (1152, 0), (0x900 - 6, 0), (300, 0x900 - 852), (96 * 6, 0)):
+            if self.fill(write, read) > 192:
+                continue
+            with self.subTest(write=write, read=read):
+                self.assertEqual(self.run_trim(write, read), read)
+
+    def test_trimmed_to_96_above_192(self):
+        for write, read in ((1158, 0), (0x900 - 6, 0), (0, 6), (300, 306), (1998, 96)):
+            with self.subTest(write=write, read=read):
+                self.assertGreater(self.fill(write, read), 192)
+                new_read = self.run_trim(write, read)
+                self.assertEqual(self.fill(write, new_read), 96)
+                self.assertEqual(new_read % 6, 0, "on a frame")
+                self.assertLess(new_read, self.SIZE)
 
 
 def synthetic():
@@ -161,14 +229,29 @@ class RealFirmware(unittest.TestCase):
         for table in (0x0814BF54, 0x0814C790):   # option lists / keypad: "1", "2", "3", ...
             self.assertEqual([cstr(u32(table + 4 * k)) for k in (-1, 0, 1)], ["1", "2", "3"])
 
-    def test_the_gap_for_the_text_is_empty_and_unreferenced(self):
-        text = next(p for p in M["patches"] if p["group"] == "Version" and "asm_old" not in p
-                    and bytes.fromhex(p["new"]).startswith(M["shows"].encode()))
-        a = int(text["address"], 16)
+    def test_the_gap_is_empty_and_nothing_points_into_what_the_patch_adds(self):
         self.assertFalse(any(self.data[0x0808A0D0 - BASE:0x080E0000 - BASE]))
+        added = [(a, a + len(old)) for a, old, _, _ in sites() if not any(old)]
+        self.assertEqual(len(added), 2, "the version text and the capture routine")
         for o in range(0, len(self.data) - 3, 4):   # aligned words: literal pools and tables
             v = int.from_bytes(self.data[o:o + 4], "little")
-            self.assertFalse(a <= v < a + 8, "something at %#x points into the text's place" % (o + BASE))
+            for lo, hi in added:
+                self.assertFalse(lo <= v < hi, "something at %#x points into %#x" % (o + BASE, lo))
+
+    def test_descriptors_as_the_host_will_read_them(self):
+        out = pb.convert(self.data, M, restore=False)
+        dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
+        self.assertEqual(dev[:2], b"\x12\x01")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0153, "bcdDevice 1.53")
+        cfg = 0x08089F90 - BASE
+        total = struct.unpack_from("<H", out, cfg + 2)[0]
+        mps, j = {}, cfg
+        while j < cfg + total:
+            if out[j + 1] == 5:
+                mps[out[j + 2]] = struct.unpack_from("<H", out, j + 4)[0]
+            j += out[j]
+        self.assertEqual(j, cfg + total, "the configuration still walks to its end")
+        self.assertEqual(mps, {0x01: 294, 0x81: 3, 0x82: 294, 0x03: 64, 0x83: 64})
 
 
 if __name__ == "__main__":

@@ -1,8 +1,8 @@
 # bluebox USB latency patch
 
-An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that takes about
-**4 ms off its USB audio round trip**. Nothing else changes. The patched bluebox shows **1.5.3u** on its
-screens.
+An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
+audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
+else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.53.
 
 > [!WARNING]
 > Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
@@ -11,22 +11,31 @@ screens.
 
 ## What it does
 
-The bluebox keeps one 8 ms ring each way between USB and its audio engine. When the computer starts a
-stream, the firmware fills that ring halfway, **4 ms of silence**, and its playback clock control holds
-it there. That's 8 ms of the round trip, in and out together, inside the bluebox before anything else.
+The bluebox keeps one 8 ms ring each way between USB and its audio engine.
 
-The patch halves both cushions, to **96 frames (2 ms)**:
+- **Playback:** when the computer starts a stream, the firmware fills the ring halfway, 4 ms of
+  silence, and its clock control holds it there. The patch makes that **2 ms** (96 frames).
+- **Capture:** the firmware keeps recording into its ring from the moment the stream is selected, but
+  the computer only starts reading a little later. By then the ring is full, and it **stays full, 8 ms,
+  for the whole stream**: the computer reads exactly as fast as the bluebox records. The patch skips the
+  backlog the first time the computer reads: the ring is held at **2 ms** from then on.
+- **Descriptors:** both audio endpoints declare 294 bytes, the most a packet ever carries, instead of
+  320, so a USB 2 hub's scheduler reserves less time for them. The device release (`bcdDevice`) reads
+  1.53, so a host can tell this firmware from the official one (1.13).
 
-| Inside the bluebox | Official 1.5.2 | Patched |
-|---|---|---|
-| Playback buffer | 4 ms | 2 ms |
-| Capture buffer | 4 ms | 2 ms |
-| Audio engine (32-frame blocks, in and out) | ~1.3 ms | ~1.3 ms |
-| **Round trip** | **~9.5 ms** | **~5.5 ms** |
+| Inside the bluebox | Official 1.5.2 | 1.5.3u 1.0 | 1.5.3u 1.1 |
+|---|---|---|---|
+| Playback buffer | 4 ms | 2 ms | 2 ms |
+| Capture buffer | up to 8 ms | up to 8 ms | 2 ms |
+| Audio engine (32-frame blocks, in and out) | ~1.3 ms | ~1.3 ms | ~1.3 ms |
 
-It's 11 edits in all: 7 instructions change, and the version text is added in empty flash with three
-pointers moved to it. No code is added or moved. Every change, with its address and its old and new bytes,
-is in [patches.json](patches.json). Why each change is safe: [docs/firmware-notes.md](docs/firmware-notes.md).
+Measured on a TrimUI Brick (built-in Linux driver, `hw:` linked, behind a USB 2 hub), the round trip
+less the host's buffers went from 9–15 ms (official) to 7–14 ms with 1.0: the playback half. 1.1 adds the
+capture half; not yet measured.
+
+Every change, with its address and its old and new bytes, is in [patches.json](patches.json): 8
+instructions, 5 descriptor and data bytes, and 36 bytes of new code (the capture routine) with the
+version text, both in empty flash. Why each change is safe: [docs/firmware-notes.md](docs/firmware-notes.md).
 
 It helps any computer, Mac, PC, iPad or Linux; it was made for a TrimUI Brick (Linux) as the host.
 
@@ -69,10 +78,12 @@ You get the official 1.5.2 file back, byte for byte.
   queues its packets ahead, so that takes two missed milliseconds in a row. 2 ms is still two full USB
   packets, or three of the bluebox's engine blocks, of margin.
 - **What doesn't change:** the buffers' size, the clock, the clock control's maths, MIDI, the mixer,
-  recording, the SD card, the USB descriptors.
-- **Recording with no playback stream:** the official firmware has nothing keeping its capture buffer
-  steady then (see the notes). That's the same with the patch, just with 2 ms of room each side instead
-  of 4. Apps that play and record together, as most do, aren't affected.
+  recording, the SD card, the USB descriptors other than the two packet sizes and the release number.
+- **A Windows PC** sees a new release number and may set the bluebox up again once, as for a new device.
+- **Capture:** the routine only acts when the ring holds more than 4 ms, which doesn't happen in a
+  running stream (it hovers around 2 ms). It skips the backlog once at the start. If a recording-only
+  stream drifts (the official firmware has nothing steering capture alone), it now skips 2 ms once in a
+  long while instead of overflowing.
 
 ## For developers
 
@@ -88,7 +99,7 @@ You get the official 1.5.2 file back, byte for byte.
 
 ```sh
 pip install -r requirements-dev.txt
-python3 -m unittest discover -s tests -v          # table, encodings, patcher (synthetic data)
+python3 -m unittest discover -s tests -v          # table, encodings, the capture routine emulated, patcher
 node tests/test_browser.cjs                       # the page's own logic, same cases
 BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN python3 -m unittest discover -s tests -v
 BLUEBOX_BIN=/path/to/official/BLUEBOX.BIN node tests/test_browser.cjs
