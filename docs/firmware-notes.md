@@ -40,8 +40,8 @@ full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the 
 packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
 firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
 translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
-reports `bcdDevice` 1.54**, so a host can tell the firmware apart. Each patch build gets its own
-number (1.53 was patch 1.1.0, 1.54 is 1.1.1).
+reports `bcdDevice` 1.56**, so a host can tell the firmware apart. Each patch build gets its own
+number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 is 1.1.2).
 
 ## The two rings
 
@@ -91,6 +91,21 @@ fb    = (integ + err/2 + measured/8) << 3       (0x2400941c, sent on EP 0x81 as 
 So the loop holds the ring at **192 frames free, 192 full**. If the rate isn't 48 kHz it resets
 to 48.0 (`0xc0000`). **The patch makes the target 288 free, 96 full** (`0x08065ce0` and `0x08065d10`). Those
 constants don't fit the original instruction's immediate, so the patch uses `subw`, which takes any 12-bit one.
+
+**The integrator is never reset.** `0x24009418` is referenced in one place in the whole M7 image, this
+update; only boot clears it. The stream start (SET_INTERFACE alt 1, `0x08065266`) resets the feedback to
+48.0 and the window's sums, not the integrator. And the window runs while the alt setting is non-zero,
+whether packets arrive or not: a host that stalls or freezes with the stream open leaves the ring empty
+(err = +192, or +96 with the patch's target), so the integrator climbs 24 (12) a window and sits at +300
+(+146 Hz) within about 20 s, through reconnects. Every later stream asks for that much too much; only an
+over-full ring brings it back. Seen on a Brick after a freeze: the ring full (up to 367 frames) while the
+feedback read 48068-48140 Hz, and linked streams running dry about once a second.
+
+**Patch 1.1.2:** the stream start calls `0x080dff40`, which also zeroes the integrator (at `0x0806526c`,
+in place of `movs r2, #0; ldr r0, =0x2400941c`, which the routine does itself, flags included). The
+integrator update calls `0x080dff54` (at `0x08065d16`, in place of its two loads), which holds the
+integrator in a window that ends with more than 352 frames free (fewer than 32 in the ring: the host not
+sending). The proportional term and the measured rate still act.
 
 ### Playback: the engine's side (`0x0804c6a4`)
 

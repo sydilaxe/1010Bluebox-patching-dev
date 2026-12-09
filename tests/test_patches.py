@@ -159,6 +159,82 @@ class CaptureTrim(unittest.TestCase):
                 self.assertLess(new_read, self.SIZE)
 
 
+INTEG, FB = 0x24009418, 0x2400941C
+
+
+def emulator(image=None):
+    uc = unicorn.Uc(unicorn.UC_ARCH_ARM, unicorn.UC_MODE_THUMB | unicorn.UC_MODE_MCLASS)
+    uc.mem_map(0x08000000, 0x200000)
+    uc.mem_map(0x24000000, 0x10000)
+    if image is not None:
+        uc.mem_write(BASE, image)
+    else:
+        for p in M["patches"]:
+            if "code" in p:
+                uc.mem_write(int(p["address"], 16), bytes.fromhex(p["new"]))
+    uc.reg_write(uc_arm.UC_ARM_REG_SP, 0x24008000)
+    return uc
+
+
+def run_to(uc, start, stop, count=200):
+    """Run from start until pc reaches stop (a code hook: emu_start's until isn't kept on cached blocks)."""
+    def hook(u, addr, size, _):
+        if addr == stop:
+            u.emu_stop()
+    h = uc.hook_add(unicorn.UC_HOOK_CODE, hook)
+    uc.emu_start(start | 1, 0, count=count)
+    uc.hook_del(h)
+    assert uc.reg_read(uc_arm.UC_ARM_REG_PC) == stop, hex(uc.reg_read(uc_arm.UC_ARM_REG_PC))
+
+
+def w32(uc, a, v):
+    uc.mem_write(a, struct.pack("<i", v))
+
+
+def r32(uc, a):
+    return struct.unpack("<i", uc.mem_read(a, 4))[0]
+
+
+class FeedbackRoutines(unittest.TestCase):
+    """1.1.2's two routines, alone, as the code that calls them expects them to leave things."""
+
+    RET = 0x0800_0100
+
+    def setUp(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        self.at = {p["what"].split(":")[1].split(",")[0].strip(): int(p["address"], 16)
+                   for p in M["patches"] if p["group"] == "Feedback" and "code" in p}
+        self.start, self.integ = sorted(self.at.values())
+
+    def call(self, uc, at):
+        uc.mem_write(self.RET, b"\x00\xbf")
+        uc.reg_write(uc_arm.UC_ARM_REG_LR, self.RET | 1)
+        run_to(uc, at, self.RET)
+
+    def test_stream_start_clears_the_integrator(self):
+        uc = emulator()
+        w32(uc, INTEG, 300)
+        uc.reg_write(uc_arm.UC_ARM_REG_R2, 1234)
+        self.call(uc, self.start)
+        self.assertEqual(r32(uc, INTEG), 0)
+        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_R2), 0, "r2 = 0, as movs r2, #0 gave")
+        self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_R0), FB, "r0 = the feedback value's address, as the ldr gave")
+        self.assertTrue(uc.reg_read(uc_arm.UC_ARM_REG_CPSR) & (1 << 30), "Z set, as movs r2, #0 left it")
+
+    def test_the_integrator_is_held_while_the_ring_is_nearly_empty(self):
+        for free, err, want in ((100, -40, 50 - 5), (288, 0, 50), (352, 64, 50 + 8), (353, 65, 50), (384, 96, 50)):
+            with self.subTest(free=free):
+                uc = emulator()
+                w32(uc, INTEG, 50)
+                uc.reg_write(uc_arm.UC_ARM_REG_R1, free)
+                uc.reg_write(uc_arm.UC_ARM_REG_R6, err & 0xFFFFFFFF)
+                self.call(uc, self.integ)
+                self.assertEqual(uc.reg_read(uc_arm.UC_ARM_REG_R4), INTEG)
+                r3 = uc.reg_read(uc_arm.UC_ARM_REG_R3)
+                after = (r3 + (err >> 3)) & 0xFFFFFFFF        # the add.w the firmware runs next
+                self.assertEqual(after - (1 << 32) if after >> 31 else after, want)
+
 def synthetic():
     """A random file with the official bytes at every site, and a manifest naming its hash."""
     rnd = random.Random(1)
@@ -232,17 +308,53 @@ class RealFirmware(unittest.TestCase):
     def test_the_gap_is_empty_and_nothing_points_into_what_the_patch_adds(self):
         self.assertFalse(any(self.data[0x0808A0D0 - BASE:0x080E0000 - BASE]))
         added = [(a, a + len(old)) for a, old, _, _ in sites() if not any(old)]
-        self.assertEqual(len(added), 2, "the version text and the capture routine")
+        self.assertEqual(len(added), 4, "the version text, the capture routine and the two feedback routines")
         for o in range(0, len(self.data) - 3, 4):   # aligned words: literal pools and tables
             v = int.from_bytes(self.data[o:o + 4], "little")
             for lo, hi in added:
                 self.assertFalse(lo <= v < hi, "something at %#x points into %#x" % (o + BASE, lo))
 
+    def window(self, integ, free, rate_sum=0):
+        """The patched firmware's feedback window, from the integrator update to its end, emulated."""
+        out = pb.convert(self.data, M, restore=False)
+        uc = emulator(out)
+        w32(uc, INTEG, integ)
+        err = free - 0x120 if free >= 0x120 else free - 0x119     # as the code before it works out (1.1's target)
+        uc.reg_write(uc_arm.UC_ARM_REG_R1, free)
+        uc.reg_write(uc_arm.UC_ARM_REG_R2, (free - 0x120) & 0xFFFFFFFF)
+        uc.reg_write(uc_arm.UC_ARM_REG_R6, err & 0xFFFFFFFF)
+        uc.reg_write(uc_arm.UC_ARM_REG_R5, rate_sum)
+        uc.reg_write(uc_arm.UC_ARM_REG_R0, 0x24009500)
+        run_to(uc, 0x08065D16, 0x08065D4A)
+        return r32(uc, INTEG), r32(uc, FB)
+
+    def test_the_window_holds_the_integrator_when_the_host_stops_sending(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        rate = (0xC0000 >> 3) << 3                               # a window's sum giving 48 kHz
+        held, _ = self.window(0, 384, rate)
+        self.assertEqual(held, 0, "an empty ring: not wound up")
+        moved, _ = self.window(0, 200, rate)
+        self.assertEqual(moved, (200 - 0x120) >> 3, "a ring the host keeps fed: integrated as before")
+        capped, _ = self.window(299, 100, rate)
+        self.assertEqual(capped, 299 + ((100 - 0x119) >> 3))
+
+    def test_a_stream_start_clears_the_integrator(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        out = pb.convert(self.data, M, restore=False)
+        uc = emulator(out)
+        w32(uc, INTEG, 300)
+        w32(uc, 0x24009484, 0x24009600)                          # the feedback endpoint's buffer
+        run_to(uc, 0x08065266, 0x08065292)
+        self.assertEqual(r32(uc, INTEG), 0)
+        self.assertEqual(r32(uc, FB), 0xC0000, "and the feedback starts at 48 kHz, as before")
+
     def test_descriptors_as_the_host_will_read_them(self):
         out = pb.convert(self.data, M, restore=False)
         dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0154, "bcdDevice 1.54")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0156, "bcdDevice 1.56")
         cfg = 0x08089F90 - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg

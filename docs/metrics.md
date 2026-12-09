@@ -1,7 +1,7 @@
 # The metrics add-on
 
 Counters inside the bluebox, read by the host over USB while audio runs. It's an **add-on**: it goes on
-top of the patch (1.1.1) and comes off again, leaving the patched file byte for byte.
+top of the patch (1.1.2) and comes off again, leaving the patched file byte for byte.
 
 | | |
 |---|---|
@@ -9,13 +9,13 @@ top of the patch (1.1.1) and comes off again, leaving the patched file byte for 
 | Source | [tools/metrics_asm.py](../tools/metrics_asm.py) (assembles the routines; needs keystone) |
 | Tests | [tests/test_addons.py](../tests/test_addons.py): every routine run on an emulated Cortex-M |
 | Host tool | [host/bbstat.c](../host/bbstat.c) |
-| `bcdDevice` | 1.55 with the add-on, 1.54 without |
+| `bcdDevice` | 1.57 with the add-on, 1.56 without |
 
 ## Putting it on and taking it off
 
 ```bash
 python3 patch_bluebox.py BLUEBOX.BIN --addon metrics -o metrics/BLUEBOX.BIN    # official or patched -> + metrics
-python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.1.1 again
+python3 patch_bluebox.py metrics/BLUEBOX.BIN -o patched/BLUEBOX.BIN            # take it off: patch 1.1.2 again
 python3 patch_bluebox.py metrics/BLUEBOX.BIN --restore -o official/BLUEBOX.BIN # all the way back
 ```
 
@@ -66,7 +66,7 @@ On firmware without the add-on the request stalls (EPIPE).
 | 2 | ms since boot | HAL tick `0x2400910c` |
 | 3 | sample rate the host set | `0x240001d4` |
 | 4 | feedback value, 10.14 (frames a ms × 16384); Hz = value × 1000 / 16384 | `0x2400941c` |
-| 5 | feedback loop integrator (signed, ±300) | `0x24009418` |
+| 5 | feedback loop integrator (signed, ±300; patch 1.1.2 clears it at each stream start) | `0x24009418` |
 | 6 | playback packet trend (signed: +1 a frame long, −1 short) | `0x24009414` |
 | 7 | engine blocks played as silence (playback ring short): **this 1.6 s window** | `0x24009490` |
 | 8 | OUT packets dropped, ring full: **this 1.6 s window** | `0x240094b8` |

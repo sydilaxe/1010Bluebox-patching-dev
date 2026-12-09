@@ -1,6 +1,6 @@
 {
   "name": "bluebox USB latency patch",
-  "version": "1.1.1",
+  "version": "1.1.2",
   "firmware": "1010music bluebox desktop 1.5.2",
   "shows": "1.5.3u",
   "base": "0x08040000",
@@ -129,6 +129,51 @@
       "what": "New routine, in the empty gap: reads the capture ring's positions as before; if it holds more than 192 frames, moves the read position to leave 96 (older frames are skipped). The ring fills up while the host hasn't started reading yet, and stayed full (8 ms) for the whole stream."
     },
     {
+      "group": "Feedback",
+      "address": "0x0806526c",
+      "old": "00222a48",
+      "new": "7af068fe",
+      "what": "Playback stream start (SET_INTERFACE to alt 1, where the firmware already resets the feedback to 48 kHz and the window's sums): \"movs r2, #0; ldr r0, =0x2400941c\" becomes a call to the routine at 0x080dff40, which also zeroes the feedback loop's integrator (0x24009418). The official firmware never clears it after boot, so a stall or freeze left it wound up through reconnects and every later stream asked for up to 146 Hz too much."
+    },
+    {
+      "group": "Feedback",
+      "address": "0x08065d16",
+      "old": "284c2368",
+      "new": "7af01df9",
+      "what": "Feedback window, the integrator update (\"ldr r4, =0x24009418; ldr r3, [r4]\", then \"add.w r3, r3, r6, asr #3\"): the loads go through the routine at 0x080dff54, which holds the integrator in a window that ends with fewer than 32 frames in the playback ring (the host not sending: a stall, a freeze, a stream left open)."
+    },
+    {
+      "group": "Feedback",
+      "address": "0x080dff40",
+      "old": "000000000000000000000000000000000000",
+      "new": "49f21840c2f200400022026000f104007047",
+      "code": [
+        "movw r0, #0x9418",
+        "movt r0, #0x2400",
+        "movs r2, #0",
+        "str r2, [r0]",
+        "add.w r0, r0, #4",
+        "bx lr"
+      ],
+      "what": "New routine: r2 = 0, the integrator = 0, r0 = 0x2400941c (the feedback value), as the code it is called from expects; the flags as \"movs r2, #0\" left them."
+    },
+    {
+      "group": "Feedback",
+      "address": "0x080dff54",
+      "old": "00000000000000000000000000000000000000000000",
+      "new": "49f21844c2f200442368b1f5b07fc8bfa3ebe6037047",
+      "code": [
+        "movw r4, #0x9418",
+        "movt r4, #0x2400",
+        "ldr r3, [r4]",
+        "cmp.w r1, #0x160",
+        "it gt",
+        "subgt.w r3, r3, r6, asr #3",
+        "bx lr"
+      ],
+      "what": "New routine: r4 = the integrator's address, r3 = its value; if the ring's free space (r1, frames) is over 352, r3 less the step (r6 >> 3) that the next instruction adds, so the integrator stays as it was."
+    },
+    {
       "group": "Descriptors",
       "address": "0x0808a006",
       "old": "4001",
@@ -146,8 +191,8 @@
       "group": "Descriptors",
       "address": "0x0807623c",
       "old": "1301",
-      "new": "5401",
-      "what": "Device release (bcdDevice) 1.13 -> 1.54, so a host can tell the patched firmware, and each patch build, from the official one."
+      "new": "5601",
+      "what": "Device release (bcdDevice) 1.13 -> 1.56, so a host can tell the patched firmware, and each patch build, from the official one."
     }
   ]
 }
