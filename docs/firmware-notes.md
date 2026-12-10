@@ -40,8 +40,8 @@ full-speed PHY, and the H7 needs an external ULPI PHY for high speed, which the 
 packet carries: 49 frames out (the host's largest with feedback just above 48 kHz), 288 + 6 in. The
 firmware already opens the capture endpoint with 294 (`0x08065162`). A USB 2 hub's transaction
 translator budgets full-speed isochronous time from these numbers, so less is reserved. **And it
-reports `bcdDevice` 1.58**, so a host can tell the firmware apart. Each patch build gets its own
-number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 is 1.1.3).
+reports `bcdDevice` 1.60**, so a host can tell the firmware apart. Each patch build gets its own
+number (1.53 was patch 1.1.0, 1.54 was 1.1.1, 1.56 was 1.1.2, 1.58 was 1.1.3, 1.60 is 1.1.4).
 
 ## The two rings
 
@@ -108,6 +108,12 @@ in place of `movs r2, #0; ldr r0, =0x2400941c`, which the routine does itself, f
 integrator update calls `0x080dff54` (at `0x08065d16`, in place of its two loads), which holds the
 integrator in a window that ends with more than 352 frames free (fewer than 32 in the ring: the host not
 sending). The proportional term and the measured rate still act.
+
+**Patch 1.1.4:** the integrator's limit, ±300 (±146 Hz), becomes ±40 (±19.5 Hz, 400 ppm): `0x08065d1e`,
+`0x08065d24`, `0x08065d4c` and the literal at `0x08065dbc`. With the ring held at 144 frames, a host that
+holds less (Linux's low-latency playback at 64 frames, 136-161 frames in all) leaves the ring short of
+its target however much it is asked: the integrator climbed from +31 to +166 Hz over 90 s, and the host,
+sending faster than its application wrote, ran dry. A clean run keeps it within ±20.
 
 ### Playback: the engine's side (`0x0804c6a4`)
 

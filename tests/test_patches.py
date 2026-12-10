@@ -339,8 +339,18 @@ class RealFirmware(unittest.TestCase):
         self.assertEqual(held, 0, "an empty ring: not wound up")
         moved, _ = self.window(0, 200, rate)
         self.assertEqual(moved, self.err(200) >> 3, "a ring the host keeps fed: integrated as before")
-        capped, _ = self.window(299, 100, rate)
-        self.assertEqual(capped, 299 + (self.err(100) >> 3))
+        moved, _ = self.window(-30, 100, rate)
+        self.assertEqual(moved, -30 + (self.err(100) >> 3) if -30 + (self.err(100) >> 3) >= -40 else -40)
+
+    def test_the_integrator_is_limited_to_40(self):
+        if unicorn is None:
+            self.skipTest("unicorn not installed")
+        rate = (0xC0000 >> 3) << 3
+        for integ, free, want in ((35, 340, 40), (-35, 100, -40), (10, 340, 10 + (self.err(340) >> 3)), (40, 384, 40)):
+            with self.subTest(integ=integ, free=free):
+                got, fb = self.window(integ, free, rate)
+                self.assertEqual(got, want)
+                self.assertLessEqual(abs(fb - 0xC0000) * 1000 / 16384, 20 + 240 / 2 * 8 * 1000 / 16384 + 1, "feedback within the limit and the proportional term")
 
     def test_the_window_holds_the_ring_at_144_frames(self):
         if unicorn is None:
@@ -366,7 +376,7 @@ class RealFirmware(unittest.TestCase):
         out = pb.convert(self.data, M, restore=False)
         dev = out[0x08076230 - BASE:0x08076230 - BASE + 18]
         self.assertEqual(dev[:2], b"\x12\x01")
-        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0158, "bcdDevice 1.58")
+        self.assertEqual(struct.unpack_from("<H", dev, 12)[0], 0x0160, "bcdDevice 1.60")
         cfg = 0x08089F90 - BASE
         total = struct.unpack_from("<H", out, cfg + 2)[0]
         mps, j = {}, cfg
