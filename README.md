@@ -2,7 +2,7 @@
 
 An unofficial firmware patch for the **1010music bluebox desktop, firmware 1.5.2**, that lowers its USB
 audio latency (up to ~8 ms less round trip) and makes it easier to schedule behind a USB 2 hub. Nothing
-else changes. The patched bluebox shows **1.5.3u** on its screens and reports itself as release 1.62.
+else changes. The patched bluebox shows **1.5.4u** (1.5.3u up to patch 1.1.4) on its screens and reports itself as release 1.62.
 
 > [!WARNING]
 > Not made, endorsed or supported by 1010music. Keep a copy of your original `BLUEBOX.BIN` and back up
@@ -75,7 +75,7 @@ python3 patch_bluebox.py BLUEBOX.BIN --output patched/BLUEBOX.BIN
 ```
 
 Then install the new `BLUEBOX.BIN` the same way as an official update. The start-up and TOOLS screens
-read **1.5.3u**.
+read **1.5.4u**.
 
 Only the official 1.5.2 file is accepted, by its SHA-256 (`38a7944c…22607126`). Other versions, the
 bluebox Euro's firmware and already-modified files are refused. The output is checked both ways before

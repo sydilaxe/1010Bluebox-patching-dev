@@ -176,7 +176,7 @@ trip at 64 frames, 3 periods, was 19.6 ms with the stock firmware, so about half
 
 **Don't edit it in place.** The linker merged the string `"2"` into its tail: `0x08146bd4` is also the
 `"2"` in option lists (`OFF 1 2 3 4 5 6`, from the table at `0x0814bf54`) and a keypad
-(`0x0814c790`, `0x0814ca00`). Changing the last digit changes those too. The patch writes `"1.5.3u"`
+(`0x0814c790`, `0x0814ca00`). Changing the last digit changes those too. The patch writes `"1.5.4u"` (`"1.5.3u"` up to 1.1.4)
 at `0x080dff00`, in the empty gap, and points the three literals at it. The UI core reads that gap
 too: Cobalt runs its UI code from it.
 

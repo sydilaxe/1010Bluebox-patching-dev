@@ -2,7 +2,7 @@
   "name": "bluebox USB latency patch",
   "version": "1.1.5",
   "firmware": "1010music bluebox desktop 1.5.2",
-  "shows": "1.5.3u",
+  "shows": "1.5.4u",
   "base": "0x08040000",
   "size": 1102620,
   "stock_sha256": "38a7944c9eed15dac18e2dac89e7574c9112f60b20324d77a4c26ba522607126",
@@ -92,29 +92,29 @@
       "group": "Version",
       "address": "0x080dff00",
       "old": "0000000000000000",
-      "new": "312e352e33750000",
-      "what": "The text \"1.5.3u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."
+      "new": "312e352e34750000",
+      "what": "The text \"1.5.4u\", written into the empty gap between the two cores' images (all zero from 0x0808a0d0 to 0x080e0000, nothing points into it). The official \"1.5.2\" string stays: its last byte is also the \"2\" in option lists and a keypad, merged by the linker."
     },
     {
       "group": "Version",
       "address": "0x081315a0",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.3u\" instead of \"1.5.2\"."
+      "what": "TOOLS screen version label (UI core, at 0x0813149c): points at \"1.5.4u\" instead of \"1.5.2\"."
     },
     {
       "group": "Version",
       "address": "0x0813a1f4",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.3u\"."
+      "what": "Version label (UI core, at 0x0813a1b2, x 200, 120 pixels wide): points at \"1.5.4u\"."
     },
     {
       "group": "Version",
       "address": "0x08141ab4",
       "old": "d06b1408",
       "new": "00ff0d08",
-      "what": "Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.3u\"."
+      "what": "Start-up screen version label (UI core, at 0x08141a8a, x 200, 120 pixels wide): points at \"1.5.4u\"."
     },
     {
       "group": "Capture ring",
