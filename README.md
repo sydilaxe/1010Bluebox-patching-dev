@@ -125,6 +125,7 @@ for byte, and `--restore` still goes all the way to the official file. Details:
 | [patcher.html](patcher.html) | the browser patcher: one file, its table copied in by `tools/build_html.py` |
 | [docs/firmware-notes.md](docs/firmware-notes.md) | the USB audio path in the firmware, with addresses |
 | [docs/testing.md](docs/testing.md) | testing on a bluebox |
+| [docs/context.md](docs/context.md) | the project in one page: goal, rules, firmware internals, patch history, test findings, open ideas |
 | [addons/](addons) | add-ons on top of the patch: [metrics](docs/metrics.md) |
 | [host/bbstat.c](host/bbstat.c) | reads the metrics on Linux (the Brick) |
 | `tools/` | reading the firmware: `usb_descriptors.py`, `disasm.py`, `refs.py`, `strings.py` (the disassembler needs `pip install capstone`); `metrics_asm.py` assembles the metrics add-on (keystone) |
